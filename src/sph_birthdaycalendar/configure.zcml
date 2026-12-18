@@ -3,5 +3,6 @@
     i18n_domain="sph_birthdaycalendar">
 
   <include file="profiles.zcml" />
+  <include package=".services" />
 
 </configure>
