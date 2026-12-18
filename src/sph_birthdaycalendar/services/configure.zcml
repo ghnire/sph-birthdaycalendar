@@ -16,4 +16,11 @@
       permission="zope2.View"
       name="@birthday-preferences"
   />
+  <plone:service
+    method="GET"
+    factory=".upcoming.UpcomingBirthdaysGet"
+    for="Products.CMFCore.interfaces.ISiteRoot"
+    permission="zope2.View"
+    name="@upcoming-birthdays"
+  />
 </configure>
