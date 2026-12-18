@@ -1,71 +1,46 @@
 # sph-birthdaycalendar
 
-Employee birthday calendar backend add-on for Plone 6.
+Plone backend add-on for an opt-in employee birthday calendar on the Spark intranet. Employees manage their own birthday preferences; authenticated users can retrieve a chronological list of recent and upcoming birthdays. Birth years and ages are not collected or returned.
 
-## Purpose
+## Status and compatibility
 
-`sph-birthdaycalendar` provides opt-in birthday preference storage and a self-service REST API for Plone members. It is designed to work with the separate `volto-sph-birthdaycalendar` frontend add-on.
+- Version: 0.1.0 (development)
+- Tested development environment: Plone 6.0.14, Python 3.12, plone.restapi 9.9.0
+- Development checkout: `/opt/plone/sph-birthdaycalendar`
+- Development site: `/opt/plone/sparknet-test/backend` (`/Plone`)
+- Frontend integration planned: `volto-sph-birthdaycalendar` for Volto 18.7.0
+- Production deployment is not part of the current work.
 
-The upcoming-birthdays listing endpoint and Volto UI are not implemented yet.
+## Member properties
 
-## Compatibility
-
-Developed and tested with Plone 6.0.14, Python 3.12, and plone.restapi 9.9.0.
-
-## Birthday Member Properties
-
-The add-on registers three Plone member properties through GenericSetup:
-
-`src/sph_birthdaycalendar/profiles/default/memberdata_properties.xml`
+The add-on uses Plone's existing member-property infrastructure. Its GenericSetup profile defines:
 
 | Property | Type | Default | Meaning |
-|---|---|---|---|
-| `birth_day` | Integer | `0` | Day of birth (1–31) |
-| `birth_month` | Integer | `0` | Month of birth (1–12) |
-| `show_birthday` | Boolean | `False` | Whether the user opts in to the birthday calendar |
+| --- | --- | --- | --- |
+| `birth_day` | integer | `0` | Day of birth (unset when zero) |
+| `birth_month` | integer | `0` | Month of birth (unset when zero) |
+| `show_birthday` | boolean | `False` | Explicit consent to appear in the calendar |
 
-A day and month of `0` mean that no birthday is configured. Birth years and ages are not stored.
+Only the day and month are stored, not the birth year. The calendar excludes members unless `show_birthday` is explicitly `True` and a usable day/month is present. Users can opt out without deleting their stored birthday.
 
-### Storage
+## Development installation
 
-The properties are stored through Plone's membership infrastructure. For example, in an authorized Plone context:
+The package is installed in the development backend as an editable dependency using `uv`; its GenericSetup profile must be activated in the Plone site. Work and verify changes on `ploneclone`, not on the production intranet. Restart the development backend after changing Python service code or ZCML.
 
-```python
-member = portal.portal_membership.getMemberById("birthdaytest")
+## REST API
 
-day = member.getProperty("birth_day")
-month = member.getProperty("birth_month")
-enabled = member.getProperty("show_birthday")
-```
-
-An administrative or test script can update them with:
-
-```python
-member.setMemberProperties(
-    {
-        "birth_day": 17,
-        "birth_month": 12,
-        "show_birthday": True,
-    },
-    force_empty=True,
-)
-```
-
-Direct member-property writes bypass the birthday REST API's validation. Application clients should use the API instead. In a Zope debugging session, commit intentional updates with `transaction.commit()`.
-
-## Birthday Preferences REST API
-
-The following services are implemented at the Plone site root. When using the REST API traversal prefix, the URL is:
-
-`/Plone/++api++/@birthday-preferences`
-
-Both methods operate on the **currently authenticated user only**. Neither accepts a user ID. Anonymous requests return HTTP `401 Unauthorized`.
+Examples assume the development site at `http://127.0.0.1:8080/Plone`. All endpoints below require authentication. For curl commands, `-u birthdaytest` prompts for the test user's password.
 
 ### GET `@birthday-preferences`
 
-Returns the authenticated member's saved settings.
+Read the authenticated user's own birthday preferences:
 
-Example response (`200 OK`):
+```bash
+curl -u birthdaytest -H 'Accept: application/json' \
+  'http://127.0.0.1:8080/Plone/++api++/@birthday-preferences'
+```
+
+Example response:
 
 ```json
 {
@@ -77,108 +52,106 @@ Example response (`200 OK`):
 
 ### PATCH `@birthday-preferences`
 
-Accepts a JSON object with any subset of these keys:
+Update the authenticated user's own preferences:
 
-- `birth_day`: integer
-- `birth_month`: integer
-- `show_birthday`: boolean
-
-Omitted keys retain their existing values. The resulting combination is validated before any properties are updated.
-
-Example request:
-
-```http
-PATCH /Plone/++api++/@birthday-preferences
-Content-Type: application/json
-
-{"birth_day":29,"birth_month":2,"show_birthday":true}
+```bash
+curl -u birthdaytest -X PATCH \
+  -H 'Accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{"birth_day":17,"birth_month":12,"show_birthday":true}' \
+  'http://127.0.0.1:8080/Plone/++api++/@birthday-preferences'
 ```
 
-A successful request returns the resulting preferences as JSON (`200 OK`).
+The service validates preference values. A day/month must form a valid birthday; February 29 is supported. `show_birthday` controls visibility, while day/month remain stored when a user opts out. Do not send a birth year.
 
-#### Validation rules
+To opt out:
 
-- The month must be from 1 to 12 and the day must be valid for that month.
-- February 29 is accepted; validation uses a leap year without storing a birth year.
-- Day and month must both be `0` to clear a birthday; partial clearing is rejected.
-- `show_birthday` must be a JSON boolean, not a number or string.
-- Opting in (`true`) without a configured birthday is rejected.
-- Unknown fields, invalid JSON, non-object payloads, and invalid dates are rejected with HTTP `400 Bad Request`.
-- Anonymous GET and PATCH requests return HTTP `401 Unauthorized`.
+```bash
+curl -u birthdaytest -X PATCH \
+  -H 'Content-Type: application/json' \
+  -d '{"show_birthday":false}' \
+  'http://127.0.0.1:8080/Plone/++api++/@birthday-preferences'
+```
 
-To clear the birthday and opt out:
+### GET `@upcoming-birthdays`
+
+Return opted-in birthdays within a configurable window around the current local date:
+
+```bash
+curl -u birthdaytest -H 'Accept: application/json' \
+  'http://127.0.0.1:8080/Plone/++api++/@upcoming-birthdays?past_days=7&future_days=14'
+```
+
+| Query parameter | Default | Allowed | Description |
+| --- | ---: | --- | --- |
+| `past_days` | `7` | Integer 0–365 | Days before today to include |
+| `future_days` | `14` | Integer 0–365 | Days after today to include |
+
+Today is included. Results are ordered by occurrence date and then full name. `days_until` is negative for a past birthday, zero for today, and positive for an upcoming birthday.
+
+Example response for December 18, 2026:
 
 ```json
 {
-  "birth_day": 0,
-  "birth_month": 0,
-  "show_birthday": false
+  "birthdays": [
+    {
+      "birth_day": 17,
+      "birth_month": 12,
+      "date": "2026-12-17",
+      "days_until": -1,
+      "fullname": "Birthday Test User",
+      "id": "birthdaytest"
+    }
+  ],
+  "future_days": 14,
+  "past_days": 7,
+  "today": "2026-12-18"
 }
 ```
 
-To opt out while keeping the birthday stored:
+A window with `past_days=0` excludes yesterday's birthday. An out-of-range or non-integer interval returns HTTP 400; anonymous requests are rejected (HTTP 401 in manual testing).
 
-```json
-{"show_birthday": false}
+### Date handling
+
+- Current date is determined in the `Europe/Amsterdam` timezone.
+- The window spans December/January correctly.
+- February 29 birthdays are observed on February 28 in non-leap years.
+- The original stored `birth_day` and `birth_month` are preserved in responses, even if the observed occurrence date differs.
+- Date calculations are implemented in `birthday_dates.py`.
+
+## Member discovery and privacy
+
+The backend uses the existing PlonePAS `mutable_properties` plugin:
+
+```python
+portal.acl_users.mutable_properties.enumerateUsers(
+    show_birthday=True,
+    exact_match=True,
+)
 ```
 
-#### Testing with curl
+`birthday_members.py` resolves matching member IDs and checks the opt-in property again. The REST response exposes only the fields needed for the calendar, not full member records. The PAS property plugin scans its stored member-property records; no separate opt-in index or elevated directory-search permission is introduced. The service must remain restricted to authenticated users.
 
-Use a development-only account. `-u birthdaytest` prompts for its password rather than placing it in shell history.
+## Verification to date
 
-```bash
-curl -i -u birthdaytest \
-  -H "Accept: application/json" \
-  http://127.0.0.1:8080/Plone/++api++/@birthday-preferences
-```
+Manual checks completed in the development environment:
 
-```bash
-curl -i -u birthdaytest -X PATCH \
-  -H "Accept: application/json" \
-  -H "Content-Type: application/json" \
-  -d '{"birth_day":29,"birth_month":2,"show_birthday":true}' \
-  http://127.0.0.1:8080/Plone/++api++/@birthday-preferences
-```
+- Date calculation for recent birthdays and signed offsets.
+- December/January boundary handling.
+- February 29 behavior in leap and non-leap years.
+- PAS property filtering and member lookup for `birthdaytest`.
+- Anonymous calendar request rejected.
+- Authenticated calendar request returned HTTP 200 and a recent birthday.
+- `past_days=0` excluded the prior day's birthday.
+- Opting out removed the user from calendar results.
+- `past_days=400` returned HTTP 400.
 
-### Privacy and security scope
+Automated regression tests are deferred for a later iteration.
 
-- Only day and month are collected, never birth year or age.
-- Participation defaults to `False` and requires explicit opt-in.
-- The preferences endpoints return or update only the authenticated member's properties.
-- The standard Plone `/@users` serializer has not been customized to expose these fields.
-- A separate, privacy-filtered upcoming-birthdays endpoint is **planned**, not yet implemented.
+## Planned frontend work
 
-Before production deployment, additional authorization, data disclosure, and integration tests are required. The completed tests establish the behavior described below, not a full security audit.
+A separate Volto add-on, `volto-sph-birthdaycalendar`, will display the calendar as a configurable block. Planned editor settings include past and future day windows (defaults 7 and 14), and presentation of recent, today's, and upcoming birthdays. The backend API is available for this integration; the Volto block is not claimed as implemented here.
 
-## Installation and GenericSetup
+## Development workflow
 
-Install the Python package into the Plone environment and activate `sph-birthdaycalendar` in **Site Setup → Add-ons**.
-
-For a site where the add-on was installed before the birthday properties were added, open `portal_setup` → **Advanced Import**, select `profile-sph_birthdaycalendar:default`, and run only `memberdata-properties`. Verify existing member properties remain present.
-
-The package uses the `z3c.autoinclude.plugin` entry point and its own ZCML and GenericSetup profiles. It does not require changes to Plone core.
-
-## Verified development tests
-
-On the Plone 6.0.14 development site, using the `birthdaytest` account:
-
-- GenericSetup registered all three member properties with the expected defaults.
-- Direct membership reads, writes, and ZODB persistence succeeded.
-- Anonymous GET and PATCH returned `401`.
-- Authenticated GET returned the stored preferences (`200`).
-- PATCH rejected April 31 (`400`) and left the original values unchanged.
-- PATCH accepted February 29 and persisted the updated values.
-- PATCH cleared day/month to `0` with `show_birthday=false` and persisted them.
-- PATCH rejected opting in when no birthday was configured (`400`).
-
-## Roadmap
-
-- Implement `GET @upcoming-birthdays`, returning only opted-in birthdays within a default 14-day window.
-- Decide how February 29 birthdays appear in non-leap years.
-- Use `Europe/Amsterdam` for date calculations.
-- Implement and test the `volto-sph-birthdaycalendar` frontend block and profile editing integration.
-- Add automated API, authorization, and date-boundary tests before the first production release.
-
-## Status
-
-Development version: `0.1.0`. Member properties and authenticated GET/PATCH preferences endpoints have been tested. The birthday listing endpoint and frontend are not yet implemented.
+Keep the working preferences endpoints unchanged while extending the feature. Current development branch: `feature/upcoming-birthdays`. Review changes before committing or merging; this README does not imply a Git commit or production deployment.
