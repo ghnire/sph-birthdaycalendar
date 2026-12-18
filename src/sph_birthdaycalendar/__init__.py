@@ -1,0 +1,1 @@
+"""Employee birthday calendar backend for Plone."""
